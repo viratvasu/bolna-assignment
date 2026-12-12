@@ -1,0 +1,55 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: usage
+      POSTGRES_PASSWORD: usage
+      POSTGRES_DB: usage
+    # Memory sized for PG_MEMORY (4g). pg_stat_statements: per-query timings.
+    command: >
+      postgres
+      -c shared_buffers=${PG_SHARED_BUFFERS:-1GB}
+      -c effective_cache_size=${PG_EFFECTIVE_CACHE_SIZE:-3GB}
+      -c work_mem=${PG_WORK_MEM:-16MB}
+      -c max_wal_size=${PG_MAX_WAL_SIZE:-8GB}
+      -c shared_preload_libraries=pg_stat_statements
+      -c log_lock_waits=on
+      -c log_checkpoints=on
+    cpus: ${PG_CPUS:-4}
+    mem_limit: ${PG_MEMORY:-4g}
+    shm_size: 1g
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: pg_isready -U usage -d usage
+      interval: 2s
+      retries: 30
+
+  # Runs once: creates the tables, then exits.
+  migrate:
+    build: .
+    command: alembic upgrade head
+    environment:
+      DATABASE_URL: postgresql://usage:usage@postgres:5432/usage
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # FastAPI on uvicorn. Workers = WEB_CONCURRENCY (uvicorn reads it as --workers).
+  api:
+    build: .
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql://usage:usage@postgres:5432/usage
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-4}
+    cpus: ${API_CPUS:-4}
+    mem_limit: ${API_MEMORY:-2g}
+    ports: ["8000:8000"]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:
